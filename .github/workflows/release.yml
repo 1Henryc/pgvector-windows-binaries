@@ -1,27 +1,105 @@
 name: Build and Release Windows Binaries
 
 on:
+  schedule:
+    - cron: '0 21 * * 1'
   workflow_dispatch:
     inputs:
       pgvector_tag:
         description: 'Official pgvector tag to build (e.g., v0.8.7)'
         required: true
-        default: 'v0.8.7'
+        
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
+
+  check:
+    name: Check inputs
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+      build: ${{ steps.check.outputs.build }}
+      make_latest: ${{ steps.check.outputs.make_latest }}
+    steps:
+      - name: Compare upstream tags with published releases
+        id: check
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          INPUT_TAG: ${{ inputs.pgvector_tag }}
+        run: |
+          set -euo pipefail
+          semver='^v[0-9]+\.[0-9]+\.[0-9]+$'
+          newest() { grep -E "$semver" | sort -V | tail -n 1 || true; }
+
+          published=$(gh release list --exclude-drafts --limit 1000 --json tagName --jq '.[].tagName' | sed -E 's/-win\.[0-9]+$//')
+          current=$(newest <<< "$published")
+          build=false
+          tag=""
+
+          if [ -n "$INPUT_TAG" ]; then
+            # Manual run
+            [[ "$INPUT_TAG" =~ $semver ]] || { echo "::error::Invalid tag: $INPUT_TAG"; exit 1; }
+            tag="$INPUT_TAG"
+            build=true
+          elif [ -z "$current" ]; then
+            echo "::warning::No releases yet. Run the workflow manually first."
+          else
+            upstream=$(git ls-remote --tags --refs https://github.com/pgvector/pgvector | sed 's#.*refs/tags/##')
+            major="${current%%.*}"
+            tag=$(grep -E "^${major}\." <<< "$upstream" | newest)
+            newest_all=$(newest <<< "$upstream")
+
+            # Publish automatically
+            if [ -n "$tag" ] && [ "$tag" != "$current" ] && [ "$(printf '%s\n' "$current" "$tag" | newest)" = "$tag" ]; then
+              build=true
+            fi
+
+            # New major version : only open an issue, once
+            if [ "${newest_all%%.*}" != "$major" ]; then
+              title="New pgvector major version: $newest_all"
+              existing=$(gh issue list --state all --limit 1000 --json title --jq '.[].title')
+              if ! grep -qxF "$title" <<< "$existing"; then
+                gh issue create --title "$title" \
+                  --body "Review the [changelog](https://github.com/pgvector/pgvector/blob/master/CHANGELOG.md), then run the release workflow manually with \`$newest_all\`." \
+                  || echo "::warning::Could not create the issue for $newest_all"
+              fi
+            fi
+          fi
+
+          # Rebuilding an old version must not move the "Latest" label
+          make_latest=false
+          if [ "$(printf '%s\n' "$current" "$tag" | newest)" = "$tag" ]; then make_latest=true; fi
+
+          echo "Published: ${current:-none} | Candidate: ${tag:-none} | Build: $build"
+          {
+            echo "tag=$tag"
+            echo "build=$build"
+            echo "make_latest=$make_latest"
+          } >> "$GITHUB_OUTPUT"
+
   build:
     name: Build PG ${{ matrix.pg_version }}
+    needs: check
+    if: needs.check.outputs.build == 'true'
     runs-on: windows-latest
     strategy:
       fail-fast: false
       matrix:
-        pg_version: [16, 17, 18]
+        pg_version: [16, 17, 18 ]
 
     env:
-      PGV_TAG: ${{ github.event.inputs.pgvector_tag }}
+      PGV_TAG: ${{ needs.check.outputs.tag }}
 
     steps:
 
@@ -29,7 +107,7 @@ jobs:
         shell: powershell
         run: |
           if ($env:PGV_TAG -notmatch '^v\d+\.\d+\.\d+$') {
-            Write-Error "Tag invalido: $env:PGV_TAG"; exit 1
+            Write-Error "invalid tag: $env:PGV_TAG"; exit 1
           }
 
       - name: Configure MSVC
@@ -142,7 +220,7 @@ jobs:
 
   publish:
     name: Publish GitHub Release
-    needs: build
+    needs: [check, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -164,8 +242,9 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ github.event.inputs.pgvector_tag }}
-          name: "pgvector ${{ github.event.inputs.pgvector_tag }} for Windows (x64)"
+          tag_name: ${{ needs.check.outputs.tag }}
+          name: "pgvector ${{ needs.check.outputs.tag }} for Windows (x64)"
+          make_latest: ${{ needs.check.outputs.make_latest }}
           files: artifacts/*
           body: |
             Automated pgvector builds for Windows (x64), compiled from the official
