@@ -1,5 +1,7 @@
 # pgvector Windows Binaries
 
+[![Latest release](https://img.shields.io/github/v/release/1Henryc/pgvector-windows-binaries)](../../releases/latest)
+
 Precompiled [pgvector](https://github.com/pgvector/pgvector) binaries for **Windows (x64)**, built automatically with GitHub Actions directly from the official upstream source.
 
 Building pgvector on Windows requires Visual Studio Build Tools, `nmake`, and a matching PostgreSQL development setup. This repository does that work for you, so installing the extension takes a minute instead of an afternoon.
@@ -8,11 +10,14 @@ Building pgvector on Windows requires Visual Studio Build Tools, `nmake`, and a 
 
 ## Supported versions
 
-| PostgreSQL | Architecture | Status |
-|:----------:|:------------:|:------:|
-| 16         | x64          | ✅      |
-| 17         | x64          | ✅      |
-| 18         | x64          | ✅      |
+| PostgreSQL | Architecture | Available since |
+|:----------:|:------------:|:---------------:|
+| 16         | x64          | `v0.8.3`        |
+| 17         | x64          | `v0.8.3`        |
+| 18         | x64          | `v0.8.3`        |
+| 19         | x64          | `v0.8.7`        |
+
+PostgreSQL 19 on Windows requires pgvector `v0.8.7` or later.
 
 Binaries are built against the PostgreSQL distribution installed via Chocolatey (EnterpriseDB builds). They are intended for the standard EDB installer layout (`C:\Program Files\PostgreSQL\<version>`).
 
@@ -28,8 +33,10 @@ Invoke-WebRequest `
   -OutFile install-pgvector.ps1
 
 # 2. Install
-.\install-pgvector.ps1 -Version v0.8.7 -PgVersion 18
+.\install-pgvector.ps1 -PgVersion 18
 ```
+
+This installs the latest release. To install a specific one, add `-Version v0.8.7`.
 
 Then, in your database:
 
@@ -42,8 +49,8 @@ SELECT '[1,2,3]'::vector;
 
 | Parameter    | Description                                                                 | Default                              |
 |--------------|-----------------------------------------------------------------------------|--------------------------------------|
-| `-Version`   | Release tag to install (e.g. `v0.8.7`)                                      | `v0.8.7`                             |
-| `-PgVersion` | PostgreSQL major version (`16`, `17`, `18`). Required if several are installed | auto-detected if only one is present |
+| `-Version`   | Release tag to install (e.g. `v0.8.7`), or `latest`                         | `latest`                             |
+| `-PgVersion` | PostgreSQL major version (`16`, `17`, `18`, `19`). Required if several are installed | auto-detected if only one is present |
 | `-PgRoot`    | Custom PostgreSQL installation path                                         | `C:\Program Files\PostgreSQL\<ver>`  |
 | `-Repo`      | Source repository for the release assets                                    | `1Henryc/pgvector-windows-binaries`  |
 
@@ -82,30 +89,41 @@ Each ZIP also contains an `INSTALL.txt` and the pgvector `LICENSE`.
 sha256sum -c SHA256SUMS.txt --ignore-missing
 ```
 
+**Build provenance**
+
+Releases from `v1.0.0` onwards, and the PostgreSQL 19 build of `v0.8.7`, are signed with a GitHub [artifact attestation](https://docs.github.com/en/actions/security-guides/using-artifact-attestations-to-establish-provenance-for-builds). It proves that a ZIP was built by this repository's workflow. With the [GitHub CLI](https://cli.github.com/):
+
+```powershell
+gh attestation verify .\pgvector-v0.8.7-pg19-windows-x64.zip --repo 1Henryc/pgvector-windows-binaries
+```
+
 > A checksum published alongside the file protects against corruption and tampering in transit. It does not protect against a compromised release. If you need stronger guarantees, review the workflow and build the binaries yourself (see below).
 
 ## Upgrading
 
 1. Stop connections that use the extension, or restart the PostgreSQL service so `vector.dll` is not locked.
-2. Run the installer with the new `-Version`.
+2. Run the installer again. It installs the latest release unless you pass `-Version`.
 3. In each database, run:
 
 ```sql
 ALTER EXTENSION vector UPDATE;
 ```
 
+> **Upgrading from 0.8.x to 1.0?** It changes some index defaults. Read the [upgrade notes](https://github.com/pgvector/pgvector/tree/v1.0.0#10) first.
+
 ## How the binaries are built
 
 Builds are produced by the [`Build and Release Windows Binaries`](.github/workflows/release.yml) workflow:
 
-1. A maintainer triggers it manually (`workflow_dispatch`) with an official pgvector tag.
-2. For each PostgreSQL version (16, 17, 18), the workflow:
+1. It checks weekly for new pgvector tags. Minor and patch versions are built and published automatically. New major versions open an issue, and a maintainer releases them manually.
+2. For each PostgreSQL version supported by that pgvector tag (up to 16, 17, 18 and 19), the workflow:
    - sets up the MSVC x64 toolchain,
    - checks out `pgvector/pgvector` at the requested tag,
    - installs PostgreSQL via Chocolatey,
    - compiles with `nmake /F Makefile.win`,
+   - packages the result and generates a SHA-256 checksum,
    - runs a smoke test (`CREATE EXTENSION vector;`),
-   - packages the result and generates a SHA-256 checksum.
+   - signs the ZIP with a build provenance attestation.
 3. A publish job gathers everything into a GitHub Release with a consolidated `SHA256SUMS.txt`.
 
 Every step is visible in the Actions logs, so you can audit exactly how each release was produced.
@@ -116,7 +134,7 @@ If you prefer not to trust prebuilt binaries:
 
 1. Fork this repository.
 2. Go to **Actions → Build and Release Windows Binaries → Run workflow**.
-3. Enter the pgvector tag you want (e.g. `v0.8.7`).
+3. Enter the pgvector tag you want (e.g. `v0.8.7`). Leave the dry run option unchecked, or nothing will be published.
 4. Download the artifacts from your fork's Releases page.
 
 ## Troubleshooting
@@ -124,7 +142,7 @@ If you prefer not to trust prebuilt binaries:
 | Problem | Likely cause and fix |
 |---------|----------------------|
 | `Insufficient privileges` / script will not start | Run PowerShell as Administrator. |
-| `Multiple PostgreSQL versions found` | Pass `-PgVersion 16`, `17`, or `18`. |
+| `Multiple PostgreSQL versions found` | Pass `-PgVersion 16`, `17`, `18`, or `19`. |
 | `Could not overwrite files (vector.dll may be in use)` | Restart the PostgreSQL service (`services.msc`) and retry. |
 | `Checksum mismatch` | Do not install. Re-download; if it persists, open an issue. |
 | `404` when downloading | That version or PostgreSQL major is not published. Check the [Releases](../../releases) page. |
