@@ -8,6 +8,10 @@ on:
       pgvector_tag:
         description: 'Official pgvector tag to build (e.g., v0.8.7)'
         required: true
+      dry_run:
+        description: 'Build and test only, do not publish'
+        type: boolean
+        default: false
         
 
 permissions:
@@ -221,6 +225,7 @@ jobs:
   publish:
     name: Publish GitHub Release
     needs: [check, build]
+    if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
