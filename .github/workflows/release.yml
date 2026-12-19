@@ -100,7 +100,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        pg_version: [16, 17, 18 ]
+        pg_version: [16, 17, 18, 19]
 
     env:
       PGV_TAG: ${{ needs.check.outputs.tag }}
