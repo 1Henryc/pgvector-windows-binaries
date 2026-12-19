@@ -19,7 +19,7 @@ param(
     [ValidatePattern('^(latest|v\d+\.\d+\.\d+(-win\.\d+)?)$')]
     [string]$Version = 'latest',
 
-    [ValidateSet(16, 17, 18)]
+    [ValidateSet(16, 17, 18, 19)]
     [int]$PgVersion,
 
     [string]$PgRoot,
@@ -94,8 +94,8 @@ else {
 if (-not (Test-Path (Join-Path $PgRoot 'bin\postgres.exe'))) {
     throw "'$PgRoot' does not look like a valid PostgreSQL installation."
 }
-if ($target -notmatch '^(16|17|18)$') {
-    throw "PostgreSQL $target is not supported by these binaries (supported: 16, 17, 18)."
+if ($target -notmatch '^(16|17|18|19)$') {
+    throw "PostgreSQL $target is not supported by these binaries (supported: 16, 17, 18, 19)."
 }
 Write-Host " -> Target: PostgreSQL $target ($PgRoot)" -ForegroundColor Green
 
