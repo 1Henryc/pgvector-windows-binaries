@@ -11,13 +11,13 @@ SHA-256 checksum against the entry for that exact file, validates the archive
 contents, and installs them into the selected PostgreSQL directory.
 
 .EXAMPLE
-.\install-pgvector.ps1 -Version v0.8.7 -PgVersion 17 -WhatIf
+.\install-pgvector.ps1 -Version v0.8.7 -PgVersion 18
 #>
 
-[CmdletBinding(SupportsShouldProcess)]
+[CmdletBinding()]
 param(
-    [ValidatePattern('^v\d+\.\d+\.\d+(-win\.\d+)?$')]
-    [string]$Version = 'v0.8.7',
+    [ValidatePattern('^(latest|v\d+\.\d+\.\d+(-win\.\d+)?)$')]
+    [string]$Version = 'latest',
 
     [ValidateSet(16, 17, 18)]
     [int]$PgVersion,
@@ -29,7 +29,22 @@ param(
 
 
 $ErrorActionPreference = "Stop"
-[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$ProgressPreference = 'SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+
+# 0. Resolve "latest" to a concrete release tag
+if ($Version -eq 'latest') {
+    try {
+        $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -UseBasicParsing
+    }
+    catch {
+        throw "Could not resolve the latest release (network or API rate limit). Use -Version vX.Y.Z. Details: $($_.Exception.Message)"
+    }
+    if ($release.tag_name -notmatch '^v\d+\.\d+\.\d+(-win\.\d+)?$') {
+        throw "Unexpected release tag '$($release.tag_name)' in $Repo."
+    }
+    $Version = $release.tag_name
+}
 
 Write-Host "`n[+] Installing pgvector $Version..." -ForegroundColor Cyan
 
@@ -61,7 +76,19 @@ if (-not $PgRoot) {
     $PgRoot = Join-Path $pgBase $target
 }
 else {
-    $target = Split-Path $PgRoot -Leaf
+    $pgExe = Join-Path $PgRoot 'bin\postgres.exe'
+    if (-not (Test-Path $pgExe)) {
+        throw "'$PgRoot' does not look like a valid PostgreSQL installation."
+    }
+    $verOut = (& $pgExe --version) -join ' '
+    if ($verOut -notmatch 'PostgreSQL\)\s+(\d+)') {
+        throw "Could not detect the PostgreSQL version in '$PgRoot' (output: $verOut)."
+    }
+    $target = $Matches[1]
+
+    if ($PSBoundParameters.ContainsKey('PgVersion') -and [string]$PgVersion -ne $target) {
+        throw "-PgVersion $PgVersion does not match the PostgreSQL $target found in '$PgRoot'."
+    }
 }
 
 if (-not (Test-Path (Join-Path $PgRoot 'bin\postgres.exe'))) {
@@ -73,11 +100,11 @@ if ($target -notmatch '^(16|17|18)$') {
 Write-Host " -> Target: PostgreSQL $target ($PgRoot)" -ForegroundColor Green
 
 # 2. Build URLs
-$zipName     = "pgvector-$Version-pg$target-windows-x64.zip"
-$baseUrl     = "https://github.com/$Repo/releases/download/$Version"
-$tempDir     = Join-Path ([IO.Path]::GetTempPath()) "pgvector_install_$([guid]::NewGuid())"
-$tempZip     = Join-Path $tempDir $zipName
-$tempHash    = Join-Path $tempDir 'SHA256SUMS.txt'
+$zipName = "pgvector-$Version-pg$target-windows-x64.zip"
+$baseUrl = "https://github.com/$Repo/releases/download/$Version"
+$tempDir = Join-Path ([IO.Path]::GetTempPath()) "pgvector_install_$([guid]::NewGuid())"
+$tempZip = Join-Path $tempDir $zipName
+$tempHash = Join-Path $tempDir 'SHA256SUMS.txt'
 $extractPath = Join-Path $tempDir 'extracted'
 
 New-Item -ItemType Directory -Path $tempDir | Out-Null
@@ -110,29 +137,27 @@ try {
     # 5. Extract and validate contents (whitelist)
     Expand-Archive -Path $tempZip -DestinationPath $extractPath -Force
 
-    $dll     = Join-Path $extractPath 'lib\vector.dll'
+    $dll = Join-Path $extractPath 'lib\vector.dll'
     $control = Join-Path $extractPath 'share\extension\vector.control'
     $sqlFiles = @(Get-ChildItem (Join-Path $extractPath 'share\extension') -Filter 'vector--*.sql' -ErrorAction SilentlyContinue)
 
-    if (-not (Test-Path $dll))     { throw "Archive is missing lib\vector.dll." }
+    if (-not (Test-Path $dll)) { throw "Archive is missing lib\vector.dll." }
     if (-not (Test-Path $control)) { throw "Archive is missing vector.control." }
-    if ($sqlFiles.Count -eq 0)     { throw "Archive contains no vector--*.sql files." }
+    if ($sqlFiles.Count -eq 0) { throw "Archive contains no vector--*.sql files." }
 
     # 6. Install
-    if ($PSCmdlet.ShouldProcess($PgRoot, "Install pgvector $Version")) {
-        Write-Host " -> Installing files..." -ForegroundColor Yellow
-        try {
-            Copy-Item $dll     -Destination (Join-Path $PgRoot 'lib')             -Force
-            Copy-Item $control -Destination (Join-Path $PgRoot 'share\extension') -Force
-            $sqlFiles | Copy-Item -Destination (Join-Path $PgRoot 'share\extension') -Force
-        }
-        catch [System.IO.IOException] {
-            throw "Could not overwrite files (vector.dll may be in use). Restart the PostgreSQL service and retry. Details: $($_.Exception.Message)"
-        }
-
-        Write-Host "`n pgvector $Version installed successfully." -ForegroundColor Green
-        Write-Host " Enable it in your database with:  CREATE EXTENSION vector;" -ForegroundColor Cyan
+    Write-Host " -> Installing files..." -ForegroundColor Yellow
+    try {
+        Copy-Item $dll     -Destination (Join-Path $PgRoot 'lib')             -Force
+        Copy-Item $control -Destination (Join-Path $PgRoot 'share\extension') -Force
+        $sqlFiles | Copy-Item -Destination (Join-Path $PgRoot 'share\extension') -Force
     }
+    catch [System.IO.IOException] {
+        throw "Could not overwrite files (vector.dll may be in use). Restart the PostgreSQL service and retry. Details: $($_.Exception.Message)"
+    }
+
+    Write-Host "`n pgvector $Version installed successfully." -ForegroundColor Green
+    Write-Host " Enable it in your database with:  CREATE EXTENSION vector;" -ForegroundColor Cyan
 }
 finally {
     Remove-Item $tempDir -Recurse -Force -ErrorAction SilentlyContinue
