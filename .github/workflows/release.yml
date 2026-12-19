@@ -105,6 +105,11 @@ jobs:
     needs: check
     if: needs.check.outputs.build == 'true'
     runs-on: windows-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
     strategy:
       fail-fast: false
       matrix:
@@ -192,6 +197,7 @@ jobs:
           $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
           [IO.File]::WriteAllText("$zip.sha256", "$hash  $name.zip`n")
           
+      
       - name: Smoke test
         shell: powershell
         run: |
@@ -223,6 +229,11 @@ jobs:
             if (Test-Path $log) { Get-Content $log }
           }
 
+      - name: Attest build provenance
+        uses: actions/attest@v4
+        with:
+          subject-path: out/*.zip
+          
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
         with:
