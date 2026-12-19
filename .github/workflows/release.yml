@@ -33,6 +33,7 @@ jobs:
       tag: ${{ steps.check.outputs.tag }}
       build: ${{ steps.check.outputs.build }}
       make_latest: ${{ steps.check.outputs.make_latest }}
+      pg_versions: ${{ steps.check.outputs.pg_versions }}
     steps:
       - name: Compare upstream tags with published releases
         id: check
@@ -85,11 +86,18 @@ jobs:
           make_latest=false
           if [ "$(printf '%s\n' "$current" "$tag" | newest)" = "$tag" ]; then make_latest=true; fi
 
-          echo "Published: ${current:-none} | Candidate: ${tag:-none} | Build: $build"
+          # PostgreSQL versions supported by this pgvector tag on Windows
+          older_than() { [ "$1" != "$2" ] && [ "$(printf '%s\n' "$1" "$2" | newest)" = "$2" ]; }
+          pg_versions='[16, 17, 18, 19]'
+          if older_than "$tag" v0.8.1; then pg_versions='[16, 17]'
+          elif older_than "$tag" v0.8.7; then pg_versions='[16, 17, 18]'; fi
+
+          echo "Published: ${current:-none} | Candidate: ${tag:-none} | Build: $build | PostgreSQL: $pg_versions"
           {
             echo "tag=$tag"
             echo "build=$build"
             echo "make_latest=$make_latest"
+            echo "pg_versions=$pg_versions"
           } >> "$GITHUB_OUTPUT"
 
   build:
@@ -100,7 +108,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        pg_version: [16, 17, 18, 19]
+        pg_version: ${{ fromJSON(needs.check.outputs.pg_versions) }}
 
     env:
       PGV_TAG: ${{ needs.check.outputs.tag }}
