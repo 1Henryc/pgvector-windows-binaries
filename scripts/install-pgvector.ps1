@@ -157,7 +157,9 @@ try {
     }
 
     Write-Host "`n pgvector $Version installed successfully." -ForegroundColor Green
-    Write-Host " Enable it in your database with:  CREATE EXTENSION vector;" -ForegroundColor Cyan
+    Write-Host " Now run this in each database that uses pgvector:" -ForegroundColor Cyan
+    Write-Host "   New install:  CREATE EXTENSION vector;" -ForegroundColor Cyan
+    Write-Host "   Upgrade:      ALTER EXTENSION vector UPDATE;" -ForegroundColor Cyan
 }
 finally {
     Remove-Item $tempDir -Recurse -Force -ErrorAction SilentlyContinue

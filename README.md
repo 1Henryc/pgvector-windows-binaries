@@ -27,6 +27,7 @@ Run PowerShell **as Administrator**:
 
 ```powershell
 # 1. Download the installer
+cd $HOME\Downloads
 Set-ExecutionPolicy Bypass -Scope Process -Force
 Invoke-WebRequest `
   -Uri "https://raw.githubusercontent.com/1Henryc/pgvector-windows-binaries/main/scripts/install-pgvector.ps1" `
@@ -34,7 +35,11 @@ Invoke-WebRequest `
 
 # 2. Install
 .\install-pgvector.ps1 -PgVersion 18
+
+# 3. Clean up (optional)
+Remove-Item .\install-pgvector.ps1
 ```
+
 
 This installs the latest release. To install a specific one, add `-Version v0.8.7`.
 
